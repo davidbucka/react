@@ -18,6 +18,7 @@ import type {
   ReactComponentInfo,
   ReactDebugInfo,
   ReactKey,
+  Thenable,
 } from 'shared/ReactTypes';
 import type {TransitionTypes} from 'react/src/ReactTransitionType';
 import type {Ledger} from 'react-server/src/ReactFlightLedgers';
@@ -499,6 +500,9 @@ export type AsyncDispatcher = {
   // hooks. The first returns what to pass to the second.
   startClientCacheCall?: () => mixed,
   finishClientCacheCall?: (prev: any) => void,
+  // The thenable that a value thrown in a render suspends on, or null if the
+  // value isn't a suspension. Installed by Flight.
+  getThrownThenable?: (thrownValue: mixed) => null | Thenable<mixed>,
   // Installed by Flight when the host supports async context.
   units: null | UnitCacheHooks,
   addToLedger?: (ledger: Ledger<empty>, entry: mixed) => void,

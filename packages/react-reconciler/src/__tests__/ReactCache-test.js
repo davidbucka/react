@@ -203,6 +203,161 @@ describe('ReactCache', () => {
     expect(z).not.toBe(x);
   });
 
+  // Lets a resolved or rejected thenable ping the render and the render retry.
+  async function flushPings() {
+    for (let i = 0; i < 5; i++) {
+      await 0;
+    }
+  }
+
+  // Reads a render's output on the client and renders it there.
+  async function renderOnClient(result) {
+    const ReactNoop = require('react-noop-renderer');
+    const {act} = require('internal-test-utils');
+    const root = ReactNoop.createRoot();
+    const model = await ReactNoopFlightClient.read(result);
+    await act(() => root.render(model));
+    return root;
+  }
+
+  it('a cached function that suspends runs again once what it waits on resolves', async () => {
+    let resolve;
+    const promise = new Promise(r => (resolve = r));
+    let calls = 0;
+    const read = cache(() => {
+      calls++;
+      return React.use(promise);
+    });
+    function Test() {
+      return read();
+    }
+
+    const errors = [];
+    const result = ReactNoopFlightServer.render(<Test />, {
+      onError(x) {
+        errors.push(x);
+      },
+    });
+    expect(calls).toBe(1);
+    resolve('Hi');
+    await flushPings();
+
+    expect(await ReactNoopFlightClient.read(result)).toBe('Hi');
+    expect(errors).toEqual([]);
+    expect(calls).toBe(2);
+  });
+
+  it('callers of a cached function that suspends wait on the same call', async () => {
+    let resolve;
+    const promise = new Promise(r => (resolve = r));
+    let calls = 0;
+    const read = cache(() => {
+      calls++;
+      return React.use(promise);
+    });
+    function Test() {
+      return read();
+    }
+
+    const errors = [];
+    const result = ReactNoopFlightServer.render(
+      <>
+        <Test />
+        <Test />
+      </>,
+      {
+        onError(x) {
+          errors.push(x);
+        },
+      },
+    );
+    // The second caller waits on the first call instead of calling again.
+    expect(calls).toBe(1);
+    resolve('Hi');
+    await flushPings();
+
+    expect(await renderOnClient(result)).toMatchRenderedOutput('HiHi');
+    expect(errors).toEqual([]);
+    // Once it resolves, the first retry calls again and the second reads that
+    // answer.
+    expect(calls).toBe(2);
+  });
+
+  it('a cached function that suspends caches the error it then throws', async () => {
+    let reject;
+    const promise = new Promise((_, r) => (reject = r));
+    let calls = 0;
+    const read = cache(() => {
+      calls++;
+      return React.use(promise);
+    });
+    function Test() {
+      return read();
+    }
+
+    const errors = [];
+    ReactNoopFlightServer.render(
+      <>
+        <Test />
+        <Test />
+      </>,
+      {
+        onError(x) {
+          errors.push(x.message);
+        },
+      },
+    );
+    reject(new Error('Oops'));
+    await flushPings();
+
+    expect(errors).toEqual(['Oops', 'Oops']);
+    expect(calls).toBe(2);
+  });
+
+  it('a cached function that throws a thenable runs again once it resolves', async () => {
+    let resolve;
+    let value = null;
+    const promise = new Promise(r => (resolve = r)).then(v => {
+      value = v;
+    });
+    let calls = 0;
+    const read = cache(() => {
+      calls++;
+      if (value === null) {
+        throw promise;
+      }
+      return value;
+    });
+    // Rethrowing a thenable that has settled would retry the render forever.
+    let renders = 0;
+    function Test() {
+      if (++renders > 10) {
+        return 'Retried forever';
+      }
+      return read();
+    }
+
+    const errors = [];
+    const result = ReactNoopFlightServer.render(
+      <>
+        <Test />
+        <Test />
+      </>,
+      {
+        onError(x) {
+          errors.push(x);
+        },
+      },
+    );
+    expect(calls).toBe(1);
+    resolve('Hi');
+    await flushPings();
+
+    expect(await renderOnClient(result)).toMatchRenderedOutput('HiHi');
+    expect(errors).toEqual([]);
+    expect(calls).toBe(2);
+  });
+
   it('introspection of returned wrapper function is same on client and server', async () => {
     // When the variant flag is true, test the client version of `cache`.
     if (gate(flags => flags.variant)) {

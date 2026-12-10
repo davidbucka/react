@@ -173,3 +173,21 @@ export function getSuspendedThenable(): Thenable<mixed> {
   suspendedThenable = null;
   return thenable;
 }
+
+// The thenable that a thrown value suspends on, or null if it isn't a
+// suspension: the one `use` set aside, or a thenable thrown directly. Unlike
+// getSuspendedThenable, it leaves the thenable for the work loop to take.
+export function getThrownThenable(thrownValue: mixed): null | Thenable<mixed> {
+  if (thrownValue === SuspenseException) {
+    return suspendedThenable;
+  }
+  if (
+    typeof thrownValue === 'object' &&
+    thrownValue !== null &&
+    // $FlowFixMe[method-unbinding]
+    typeof thrownValue.then === 'function'
+  ) {
+    return thrownValue as any;
+  }
+  return null;
+}

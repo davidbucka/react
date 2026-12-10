@@ -18,7 +18,7 @@ export const UNTERMINATED = 0;
 export const TERMINATED = 1;
 export const ERRORED = 2;
 
-type UnterminatedCacheNode<T> = {
+export type UnterminatedCacheNode<T> = {
   s: 0,
   v: void,
   o: null | WeakMap<Function | Object, CacheNode<T>>,

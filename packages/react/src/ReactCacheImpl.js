@@ -13,11 +13,13 @@ import ReactSharedInternals from 'shared/ReactSharedInternals';
 
 import type {
   CacheNode,
+  UnterminatedCacheNode,
   TerminatedCacheNode,
   ErroredCacheNode,
 } from './ReactCacheNode';
 
 import {
+  UNTERMINATED,
   TERMINATED,
   ERRORED,
   createCacheNode,
@@ -95,7 +97,25 @@ export function cache<A: Iterable<mixed>, T>(fn: (...A) => T): (...A) => T {
       // We store the first error that's thrown and rethrow it.
       const erroredNode: ErroredCacheNode<T> = cacheNode as any;
       erroredNode.s = ERRORED;
-      erroredNode.v = error;
+      const getThrownThenable = dispatcher.getThrownThenable;
+      const thenable =
+        getThrownThenable !== undefined ? getThrownThenable(error) : null;
+      if (thenable === null) {
+        erroredNode.v = error;
+      } else {
+        // A suspension is stored as the thenable it waits on, which a later
+        // call throws to wait on it too. It's only true until the thenable
+        // settles. Then the next call runs the function again.
+        erroredNode.v = thenable;
+        const expire = () => {
+          if (erroredNode.v === thenable) {
+            const unterminatedNode: UnterminatedCacheNode<T> = cacheNode as any;
+            unterminatedNode.s = UNTERMINATED;
+            unterminatedNode.v = undefined;
+          }
+        };
+        thenable.then(expire, expire);
+      }
       throw error;
     }
   };
