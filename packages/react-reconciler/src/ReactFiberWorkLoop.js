@@ -874,6 +874,20 @@ export function requestUpdateLane(fiber: Fiber): Lane {
   return eventPriorityToLane(priority);
 }
 
+// The lane whose cache `cache()` uses outside a render: the lane an update
+// scheduled right there would take. Inside `startGestureTransition`, where an
+// update can only be optimistic, that's the gesture's lane.
+export function requestClientCacheLane(): Lane {
+  const transition = requestCurrentTransition();
+  if (transition !== null) {
+    if (enableGestureTransition && transition.gesture) {
+      return GestureLane;
+    }
+    return requestTransitionLane(transition);
+  }
+  return eventPriorityToLane(resolveUpdatePriority());
+}
+
 export function requestDeferredLane(): Lane {
   if (workInProgressDeferredLane === NoLane) {
     // If there are multiple useDeferredValue hooks in the same render, the

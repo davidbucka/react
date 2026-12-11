@@ -481,6 +481,9 @@ export type TransitionStorage = WeakMap<Object, any>;
 export type TransitionStorageScope = {
   // The storage of the work being done at the position.
   +own: $ReadOnlyArray<TransitionStorage>,
+  // Every storage each renderer's roots have attached. Each list is changed in
+  // place.
+  +attached: $ReadOnlyArray<$ReadOnlyArray<TransitionStorage>>,
 };
 
 export type AsyncDispatcher = {

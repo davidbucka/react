@@ -117,6 +117,22 @@ function findAnswerIn(
   return undefined;
 }
 
+// Another pending transition's answer, on any root. The caches already read
+// miss again.
+function findSeed(
+  attachedOfEachRenderer: $ReadOnlyArray<$ReadOnlyArray<TransitionStorage>>,
+  fn: Function,
+  args: Args,
+): CacheNode<mixed> | void {
+  for (let i = 0; i < attachedOfEachRenderer.length; i++) {
+    const answer = findAnswerIn(attachedOfEachRenderer[i], fn, args);
+    if (answer !== undefined) {
+      return answer;
+    }
+  }
+  return undefined;
+}
+
 function clientCache<A: Iterable<mixed>, T>(fn: (...A) => T): (...A) => T {
   return function () {
     const dispatcher = ReactSharedInternals.A;
@@ -126,6 +142,11 @@ function clientCache<A: Iterable<mixed>, T>(fn: (...A) => T): (...A) => T {
       // server (e.g. Fizz) the call isn't cached.
       const getScope = dispatcher.getClientCacheScope;
       if (getScope !== undefined) {
+        scope = getScope();
+      }
+    } else {
+      const getScope = ReactSharedInternals.C;
+      if (getScope !== null) {
         scope = getScope();
       }
     }
@@ -154,7 +175,11 @@ function clientCache<A: Iterable<mixed>, T>(fn: (...A) => T): (...A) => T {
     for (let i = 0; i < arguments.length; i++) {
       args.push(arguments[i]);
     }
-    const answer = hasOneCache ? undefined : findAnswerIn(own, fn, args);
+    let answer = hasOneCache ? undefined : findAnswerIn(own, fn, args);
+    if (answer === undefined) {
+      // Another pending transition may already have the answer.
+      answer = findSeed(scope.attached, fn, args);
+    }
 
     let status: 1 | 2;
     let value: mixed;

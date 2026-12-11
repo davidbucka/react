@@ -84,6 +84,7 @@ import {peekEntangledActionLane} from './ReactFiberAsyncAction';
 
 import noop from 'shared/noop';
 import reportGlobalError from 'shared/reportGlobalError';
+import {endClientCacheEvent} from './ReactFiberClientCache';
 import {endTransitionStorageEvent} from './ReactFiberTransitionLocalStorage';
 
 import {
@@ -321,6 +322,7 @@ function processRootScheduleInMicrotask() {
   if (enableClientCache) {
     // This runs at the end of every event that scheduled work. The next event
     // starts new storage.
+    endClientCacheEvent();
     endTransitionStorageEvent();
   }
 }

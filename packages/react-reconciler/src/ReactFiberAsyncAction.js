@@ -28,6 +28,7 @@ import {
   enableComponentPerformanceTrack,
   enableProfilerTimer,
   enableDefaultTransitionIndicator,
+  enableClientCache,
 } from 'shared/ReactFeatureFlags';
 import {clearEntangledAsyncTransitionTypes} from './ReactFiberTransitionTypes';
 
@@ -133,6 +134,11 @@ function pingEngtangledActionScope() {
       for (let i = 0; i < listeners.length; i++) {
         const listener = listeners[i];
         listener();
+      }
+      if (enableClientCache) {
+        // The actions are done. Their cache is let go when the schedule is
+        // next processed.
+        ensureScheduleIsScheduled();
       }
     }
   }
