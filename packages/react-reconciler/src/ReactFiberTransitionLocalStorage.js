@@ -23,22 +23,49 @@
 // for two lanes it renders together.
 //
 // An async action keeps one storage for the whole action.
+//
+// Some content also holds storage, so that a later render can finish what an
+// earlier one started with the same storage. It's kept on the content's
+// Offscreen instance, or a dehydrated boundary's state, and the render finds it
+// on the stack: every boundary and Offscreen fiber pushes the content its
+// children are in along with its Suspense handler.
+//
+// - A Suspense boundary that a commit first leaves showing its fallback is
+//   handed the storage of its own position in that commit's render. It holds
+//   it until its content commits. A retry continues the transition that left
+//   the boundary waiting, so it has no storage of its own in the content.
+// - A dehydrated Suspense or Activity boundary waits from the commit that
+//   mounts it, and hydrating it continues that render. Its state holds the
+//   storage of its position, until content mounted in its place commits.
+// - Hidden Activity content gets storage the first time it's entered while
+//   hidden, and gets nothing from around it. It holds the storage until a
+//   commit shows the content.
 
 import type {
+  Fiber,
   FiberRoot,
   TransitionStorage,
   TransitionStorageScope,
 } from './ReactInternalTypes';
 import type {Lane, Lanes, LaneMap} from './ReactFiberLane';
+import type {StackCursor} from './ReactFiberStack';
+import type {OffscreenInstance} from './ReactFiberOffscreenComponent';
+import type {SuspenseState} from './ReactFiberSuspenseComponent';
+import type {ActivityState} from './ReactFiberActivityComponent';
 
 import {
   NoLane,
   NoLanes,
   createLaneMap,
   pickArbitraryLaneIndex,
+  removeLanesOfWaitingWork,
 } from './ReactFiberLane';
 import {peekEntangledActionLane} from './ReactFiberAsyncAction';
+import {createCursor, push, pop} from './ReactFiberStack';
+import {SuspenseComponent} from './ReactWorkTags';
 import {ensureScheduleIsScheduled} from './ReactFiberRootScheduler';
+
+const noStorage: $ReadOnlyArray<TransitionStorage> = [];
 
 // The roots that have storage attached. A commit that leaves a root with none
 // removes it, so a finished root isn't kept.
@@ -59,10 +86,34 @@ let lanesWithEventStorage: Lanes = NoLanes;
 let actionStorage: TransitionStorage | null = null;
 let actionLane: Lane = NoLane;
 
-// The root and lanes being rendered.
-let renderRoot: FiberRoot | null = null;
-let renderLanes: Lanes = NoLanes;
-// The scope of the render. Made the first time it's needed.
+// The storage a render or a commit gives a position as its own: the storage of
+// all its lanes, or, in content that waits, of only its updates' lanes. Each
+// list is made the first time a position needs it. Hidden content has none.
+type OwnStorage = {
+  root: FiberRoot | null,
+  lanes: Lanes,
+  ofAllLanes: $ReadOnlyArray<TransitionStorage> | null,
+  ofUpdateLanes: $ReadOnlyArray<TransitionStorage> | null,
+};
+
+const renderOwnStorage: OwnStorage = {
+  root: null,
+  lanes: NoLanes,
+  ofAllLanes: null,
+  ofUpdateLanes: null,
+};
+// The lanes of the commit that hasn't finished its layout phase are kept: a
+// view transition can run the mutation phase, where boundaries are handed
+// storage, in a later task than the one that marked the lanes finished. Only
+// one commit is open at a time.
+const commitOwnStorage: OwnStorage = {
+  root: null,
+  lanes: NoLanes,
+  ofAllLanes: null,
+  ofUpdateLanes: null,
+};
+
+// The scope of the render outside any content that holds storage.
 let renderScope: TransitionStorageScope | null = null;
 
 function getEventStorage(index: number): TransitionStorage {
@@ -185,6 +236,69 @@ function collectAttachedStorage(): void {
   });
 }
 
+function resetOwnStorage(
+  own: OwnStorage,
+  root: FiberRoot | null,
+  lanes: Lanes,
+): void {
+  own.root = root;
+  own.lanes = lanes;
+  own.ofAllLanes = null;
+  own.ofUpdateLanes = null;
+}
+
+function getOwnStorage(
+  own: OwnStorage,
+  content: StorageContent | null,
+): $ReadOnlyArray<TransitionStorage> {
+  if (content !== null) {
+    if (content.inHiddenContent) {
+      return noStorage;
+    }
+    if (content.inWaitingContent) {
+      let storages = own.ofUpdateLanes;
+      if (storages === null) {
+        const lanes = removeLanesOfWaitingWork(own.lanes);
+        storages = own.ofUpdateLanes =
+          lanes === own.lanes
+            ? getOwnStorage(own, null)
+            : getLaneStorage(own.root as any, lanes);
+      }
+      return storages;
+    }
+  }
+  let storages = own.ofAllLanes;
+  if (storages === null) {
+    storages = own.ofAllLanes = getLaneStorage(own.root as any, own.lanes);
+  }
+  return storages;
+}
+
+// The storage of a position, which a boundary is handed when it starts to
+// wait. The lanes' storage is made here if nothing has made it, so every
+// waiting boundary has some.
+function getStorageOfPosition(
+  own: OwnStorage,
+  content: StorageContent | null,
+): $ReadOnlyArray<TransitionStorage> {
+  const storages = getOwnStorage(own, content);
+  return content !== null ? addStorage(storages, content.held) : storages;
+}
+
+function addStorage(
+  list: $ReadOnlyArray<TransitionStorage>,
+  storages: $ReadOnlyArray<TransitionStorage>,
+): $ReadOnlyArray<TransitionStorage> {
+  let result = list;
+  for (let i = 0; i < storages.length; i++) {
+    const storage = storages[i];
+    if (result.indexOf(storage) === -1) {
+      result = result.concat([storage]);
+    }
+  }
+  return result;
+}
+
 // Called when the root schedule is processed, at the end of an event.
 export function endTransitionStorageEvent(): void {
   const entangledLane = peekEntangledActionLane();
@@ -208,10 +322,20 @@ export function endTransitionStorageEvent(): void {
   }
 }
 
+// Called before a commit marks its lanes finished.
+export function startTransitionStorageCommit(
+  root: FiberRoot,
+  lanes: Lanes,
+): void {
+  resetOwnStorage(commitOwnStorage, root, lanes);
+}
+
 // Called once a commit's layout effects have run. The root detaches the
 // storage of the lanes it no longer has pending.
 export function finishTransitionStorageCommit(root: FiberRoot): void {
-  // Let go of the lane storage the last render looked up.
+  // Let go of the lane storage the last render and this commit looked up.
+  resetOwnStorage(renderOwnStorage, null, NoLanes);
+  resetOwnStorage(commitOwnStorage, null, NoLanes);
   renderScope = null;
   const slots = root.transitionStorage;
   if (slots === null) {
@@ -230,23 +354,221 @@ export function finishTransitionStorageCommit(root: FiberRoot): void {
   collectAttachedStorage();
 }
 
+// Content that holds storage, as the cursor carries it through a render and
+// the mutation phase tracks it through a commit. Each one is made where the
+// content is entered and covers everything inside it.
+type StorageContent = {
+  // What's held around the position, nearest first, each storage once. Hidden
+  // content gets nothing from around it.
+  +held: $ReadOnlyArray<TransitionStorage>,
+  // Whether the position is in content that waits.
+  +inWaitingContent: boolean,
+  // Whether the position is in hidden content.
+  +inHiddenContent: boolean,
+  // The scope of the position in a render. Made the first time it's needed.
+  scope: TransitionStorageScope | null,
+};
+
+// Content that holds storage inside its parent: a boundary's content that
+// waits, or hidden content that's being revealed. Each list of held storage
+// has every storage once.
+function createHoldingContent(
+  storages: $ReadOnlyArray<TransitionStorage>,
+  parent: StorageContent | null,
+  waits: boolean,
+): StorageContent {
+  return {
+    held: parent === null ? storages : addStorage(storages, parent.held),
+    inWaitingContent: waits || (parent !== null && parent.inWaitingContent),
+    inHiddenContent: parent !== null && parent.inHiddenContent,
+    scope: null,
+  };
+}
+
+function createHiddenContent(instance: OffscreenInstance): StorageContent {
+  let storages = instance._transitionStorage;
+  if (storages === null) {
+    // Hidden content gets its storage the first time it's entered while
+    // hidden, and holds it until a commit shows the content.
+    storages = instance._transitionStorage = [new WeakMap()];
+  }
+  return {
+    held: storages,
+    inWaitingContent: false,
+    inHiddenContent: true,
+    scope: null,
+  };
+}
+
+// The content a Suspense or Activity boundary's children are in. Only a
+// dehydrated boundary holds storage itself, on its committed state: that of
+// the render that mounted it, which hydrating it continues. A commit of content
+// in its place replaces the state that holds it.
+function getBoundaryContent(
+  current: Fiber | null,
+  parent: StorageContent | null,
+): StorageContent | null {
+  const state: SuspenseState | ActivityState | null =
+    current !== null ? current.memoizedState : null;
+  const heldStorage = state !== null ? state.transitionStorage : null;
+  return heldStorage !== null
+    ? createHoldingContent(heldStorage, parent, true)
+    : parent;
+}
+
+// The content an Offscreen fiber's children are in.
+function getOffscreenContent(
+  offscreenFiber: Fiber,
+  isHidden: boolean,
+  parent: StorageContent | null,
+): StorageContent | null {
+  const instance: OffscreenInstance = offscreenFiber.stateNode;
+  const storages = instance._transitionStorage;
+  const boundary = offscreenFiber.return;
+  if (boundary !== null && boundary.tag === SuspenseComponent) {
+    // A Suspense boundary's content, which waits while the boundary holds
+    // storage, whether or not it's hidden.
+    return storages !== null
+      ? createHoldingContent(storages, parent, true)
+      : parent;
+  }
+  if (isHidden) {
+    return createHiddenContent(instance);
+  }
+  // Hidden content that's being revealed holds its storage until a commit
+  // shows it.
+  return storages !== null
+    ? createHoldingContent(storages, parent, false)
+    : parent;
+}
+
+// In a render, the content the current position is in. Pushed along with the
+// Suspense handler, and popped with it.
+const storageContentCursor: StackCursor<StorageContent | null> =
+  createCursor(null);
+
+// Called by every Suspense handler push for a Suspense or Activity boundary.
+export function pushBoundaryTransitionStorage(boundary: Fiber): void {
+  push(
+    storageContentCursor,
+    getBoundaryContent(boundary.alternate, storageContentCursor.current),
+    boundary,
+  );
+}
+
+// Called by every Suspense handler push for an Offscreen fiber.
+export function pushOffscreenTransitionStorage(
+  offscreenFiber: Fiber,
+  isHidden: boolean,
+): void {
+  push(
+    storageContentCursor,
+    getOffscreenContent(offscreenFiber, isHidden, storageContentCursor.current),
+    offscreenFiber,
+  );
+}
+
+// Called by every Suspense handler push for a LegacyHidden fiber. Its content
+// uses the storage around it like any other: it may not hide anything, and
+// nothing would let storage of its own go.
+export function reuseTransitionStorageContentOnStack(fiber: Fiber): void {
+  push(storageContentCursor, storageContentCursor.current, fiber);
+}
+
+export function popTransitionStorageContent(fiber: Fiber): void {
+  pop(storageContentCursor, fiber);
+}
+
 export function resetTransitionStorageForRender(
   root: FiberRoot,
   lanes: Lanes,
 ): void {
-  renderRoot = root;
-  renderLanes = lanes;
+  resetOwnStorage(renderOwnStorage, root, lanes);
   renderScope = null;
 }
 
-// The storage the render sees.
-export function getTransitionStorageScopeInRender(): TransitionStorageScope {
+function getRenderScope(): TransitionStorageScope {
   let scope = renderScope;
   if (scope === null) {
     scope = renderScope = {
-      own: getLaneStorage(renderRoot as any, renderLanes),
+      own: getOwnStorage(renderOwnStorage, null),
+      held: noStorage,
       attached: attachedStorageOfEachRenderer,
     };
   }
   return scope;
+}
+
+// The storage the current position in a render sees.
+export function getTransitionStorageScopeInRender(): TransitionStorageScope {
+  const content = storageContentCursor.current;
+  if (content === null) {
+    return getRenderScope();
+  }
+  let scope = content.scope;
+  if (scope === null) {
+    const own = getOwnStorage(renderOwnStorage, content);
+    const held = [];
+    for (let i = 0; i < content.held.length; i++) {
+      const storage = content.held[i];
+      if (own.indexOf(storage) === -1) {
+        held.push(storage);
+      }
+    }
+    scope = content.scope = {
+      own,
+      held,
+      attached: attachedStorageOfEachRenderer,
+    };
+  }
+  return scope;
+}
+
+// In the mutation phase, the content the commit is in. Set on entering a
+// boundary or Offscreen fiber, and restored on leaving it.
+let commitContent: StorageContent | null = null;
+
+export function enterBoundaryTransitionStorageInCommit(
+  current: Fiber | null,
+): StorageContent | null {
+  const prevContent = commitContent;
+  commitContent = getBoundaryContent(current, prevContent);
+  return prevContent;
+}
+
+export function enterOffscreenTransitionStorageInCommit(
+  offscreenFiber: Fiber,
+  isHidden: boolean,
+): StorageContent | null {
+  const prevContent = commitContent;
+  commitContent = getOffscreenContent(offscreenFiber, isHidden, prevContent);
+  return prevContent;
+}
+
+export function leaveTransitionStorageInCommit(
+  prevContent: StorageContent | null,
+): void {
+  commitContent = prevContent;
+}
+
+// Called in the mutation phase, before the commit enters the boundary, when a
+// Suspense boundary that showed its content, or is new, shows its fallback.
+// It's handed the storage of its own position in the render being committed,
+// and holds it until a commit shows its content again.
+export function commitTransitionStorageOfWaitingBoundary(
+  primaryChild: Fiber,
+): void {
+  const instance: OffscreenInstance = primaryChild.stateNode;
+  if (instance._transitionStorage === null) {
+    instance._transitionStorage = getStorageOfPosition(
+      commitOwnStorage,
+      commitContent,
+    );
+  }
+}
+
+// In a render, the storage a dehydrated boundary the render mounts holds: that
+// of its position.
+export function getTransitionStorageForDehydratedBoundary(): $ReadOnlyArray<TransitionStorage> {
+  return getStorageOfPosition(renderOwnStorage, storageContentCursor.current);
 }

@@ -473,14 +473,17 @@ export type UnitCacheHooks = {
   ) => T,
 };
 
-// One transition-local storage: a lane's. The renderer creates and drops them.
-// Each user keys its entries by an object of its own, like a cached function.
+// One transition-local storage: a lane's, a waiting Suspense boundary's, or
+// hidden content's. The renderer creates and drops them. Each user keys its
+// entries by an object of its own, like a cached function.
 export type TransitionStorage = WeakMap<Object, any>;
 
 // The storage a position sees.
 export type TransitionStorageScope = {
   // The storage of the work being done at the position.
   +own: $ReadOnlyArray<TransitionStorage>,
+  // What's held around the position, nearest first, minus its own.
+  +held: $ReadOnlyArray<TransitionStorage>,
   // Every storage each renderer's roots have attached. Each list is changed in
   // place.
   +attached: $ReadOnlyArray<$ReadOnlyArray<TransitionStorage>>,

@@ -816,6 +816,15 @@ export function createLaneMap<T>(initial: T): LaneMap<T> {
   return laneMap;
 }
 
+// Inside content that waits, a render of these lanes does no update's work:
+// a retry lane's render is the boundary's retry, and a hydration lane's or
+// Offscreen render hydrates the content, which continues the render that
+// mounted it. Transition-local storage gives such work only what the content
+// holds.
+export function removeLanesOfWaitingWork(lanes: Lanes): Lanes {
+  return lanes & ~(RetryLanes | OffscreenLane | HydrationLanes);
+}
+
 export function markRootUpdated(root: FiberRoot, updateLane: Lane) {
   root.pendingLanes |= updateLane;
   if (enableDefaultTransitionIndicator) {

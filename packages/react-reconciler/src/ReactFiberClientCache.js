@@ -16,7 +16,10 @@
 // calling the function, so roots share answers even though they render and
 // commit separately.
 
-import type {TransitionStorageScope} from './ReactInternalTypes';
+import type {
+  TransitionStorage,
+  TransitionStorageScope,
+} from './ReactInternalTypes';
 import type {Lane, Lanes, LaneMap} from './ReactFiberLane';
 
 import {enableClientCache} from 'shared/ReactFeatureFlags';
@@ -27,6 +30,8 @@ import {
   getAttachedTransitionStorage,
 } from './ReactFiberTransitionLocalStorage';
 import {requestClientCacheLane} from './ReactFiberWorkLoop';
+
+const noCaches: $ReadOnlyArray<TransitionStorage> = [];
 
 // The scope a call outside a render uses, by lane, for the current event. Kept
 // so a hit doesn't allocate.
@@ -42,6 +47,7 @@ function getClientCacheScopeOutsideRender(): TransitionStorageScope {
   if (scope === null) {
     scope = eventScopes[index] = {
       own: [getEventTransitionStorage(lane)],
+      held: noCaches,
       attached: getAttachedTransitionStorage(),
     };
     lanesWithEventScopes |= lane;
@@ -81,6 +87,7 @@ if (enableClientCache) {
           lastTheirs = theirs;
           scope = lastScope = {
             own: mine.own.concat(theirs.own),
+            held: noCaches,
             attached: mine.attached.concat(theirs.attached),
           };
         }

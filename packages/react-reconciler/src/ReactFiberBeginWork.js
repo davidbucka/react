@@ -186,7 +186,8 @@ import {
   pushFallbackTreeSuspenseHandler,
   pushDehydratedActivitySuspenseHandler,
   pushOffscreenSuspenseHandler,
-  reuseSuspenseHandlerOnStack,
+  pushVisibleOffscreenSuspenseHandler,
+  pushVisibleLegacyHiddenSuspenseHandler,
   popSuspenseHandler,
 } from './ReactFiberSuspenseContext';
 import {
@@ -678,6 +679,7 @@ function updateOffscreenComponent(
       _pendingMarkers: null,
       _retryCache: null,
       _transitions: null,
+      _transitionStorage: null,
     };
     workInProgress.stateNode = primaryChildInstance;
   }
@@ -828,7 +830,11 @@ function updateOffscreenComponent(
         };
       }
       pushHiddenContext(workInProgress, hiddenContext);
-      reuseSuspenseHandlerOnStack(workInProgress);
+      if (enableLegacyHidden && workInProgress.tag === LegacyHiddenComponent) {
+        pushVisibleLegacyHiddenSuspenseHandler(workInProgress);
+      } else {
+        pushVisibleOffscreenSuspenseHandler(workInProgress);
+      }
 
       // Since we're not hidden anymore, reset the state
       workInProgress.memoizedState = null;
@@ -843,7 +849,11 @@ function updateOffscreenComponent(
       // We're about to bail out, but we need to push this to the stack anyway
       // to avoid a push/pop misalignment.
       reuseHiddenContextOnStack(workInProgress);
-      reuseSuspenseHandlerOnStack(workInProgress);
+      if (enableLegacyHidden && workInProgress.tag === LegacyHiddenComponent) {
+        pushVisibleLegacyHiddenSuspenseHandler(workInProgress);
+      } else {
+        pushVisibleOffscreenSuspenseHandler(workInProgress);
+      }
     }
   }
 
@@ -864,6 +874,7 @@ function bailoutOffscreenComponent(
       _pendingMarkers: null,
       _retryCache: null,
       _transitions: null,
+      _transitionStorage: null,
     };
     workInProgress.stateNode = primaryChildInstance;
   }
@@ -2240,6 +2251,7 @@ const SUSPENDED_MARKER: SuspenseState = {
   treeContext: null,
   retryLane: NoLane,
   hydrationErrors: null,
+  transitionStorage: null,
 };
 
 function mountSuspenseOffscreenState(renderLanes: Lanes): OffscreenState {

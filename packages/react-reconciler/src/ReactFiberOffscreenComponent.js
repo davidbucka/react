@@ -12,6 +12,7 @@ import type {Lanes} from './ReactFiberLane';
 import type {Transition} from 'react/src/ReactStartTransition';
 import type {TracingMarkerInstance} from './ReactFiberTracingMarkerComponent';
 import type {RetryQueue} from './ReactFiberSuspenseComponent';
+import type {TransitionStorage} from './ReactInternalTypes';
 
 type OffscreenMode = 'hidden' | 'unstable-defer-without-hiding' | 'visible';
 
@@ -60,4 +61,8 @@ export type OffscreenInstance = {
   _pendingMarkers: Set<TracingMarkerInstance> | null,
   _transitions: Set<Transition> | null,
   _retryCache: WeakSet<Wakeable> | Set<Wakeable> | null,
+  // The transition-local storage the content holds, until a commit shows it: a
+  // waiting boundary's, which may be what a dehydrated boundary held, or hidden
+  // content's own.
+  _transitionStorage: $ReadOnlyArray<TransitionStorage> | null,
 };

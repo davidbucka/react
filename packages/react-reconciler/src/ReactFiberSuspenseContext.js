@@ -12,8 +12,18 @@ import type {Fiber} from './ReactInternalTypes';
 import type {StackCursor} from './ReactFiberStack';
 import type {SuspenseState} from './ReactFiberSuspenseComponent';
 
-import {enableSuspenseAvoidThisFallback} from 'shared/ReactFeatureFlags';
+import {
+  enableSuspenseAvoidThisFallback,
+  enableClientCache,
+} from 'shared/ReactFeatureFlags';
 import {createCursor, push, pop} from './ReactFiberStack';
+
+import {
+  pushBoundaryTransitionStorage,
+  pushOffscreenTransitionStorage,
+  reuseTransitionStorageContentOnStack,
+  popTransitionStorageContent,
+} from './ReactFiberTransitionLocalStorage';
 import {isCurrentTreeHidden} from './ReactFiberHiddenContext';
 import {OffscreenComponent} from './ReactWorkTags';
 
@@ -41,6 +51,9 @@ export function getShellBoundary(): Fiber | null {
 }
 
 export function pushPrimaryTreeSuspenseHandler(handler: Fiber): void {
+  if (enableClientCache) {
+    pushBoundaryTransitionStorage(handler);
+  }
   // TODO: Pass as argument
   const current = handler.alternate;
   const props: SuspenseProps = handler.pendingProps;
@@ -102,6 +115,9 @@ export function pushPrimaryTreeSuspenseHandler(handler: Fiber): void {
 }
 
 export function pushFallbackTreeSuspenseHandler(fiber: Fiber): void {
+  if (enableClientCache) {
+    pushBoundaryTransitionStorage(fiber);
+  }
   // We're about to render the fallback. If something in the fallback suspends,
   // it's akin to throwing inside of a `catch` block. This boundary should not
   // capture. Reuse the existing handler on the stack.
@@ -109,6 +125,9 @@ export function pushFallbackTreeSuspenseHandler(fiber: Fiber): void {
 }
 
 export function pushDehydratedActivitySuspenseHandler(fiber: Fiber): void {
+  if (enableClientCache) {
+    pushBoundaryTransitionStorage(fiber);
+  }
   // This is called when hydrating an Activity boundary. We can just leave it
   // dehydrated if it suspends.
   // A SuspenseList context is only pushed here to avoid a push/pop mismatch.
@@ -125,6 +144,9 @@ export function pushDehydratedActivitySuspenseHandler(fiber: Fiber): void {
 
 export function pushOffscreenSuspenseHandler(fiber: Fiber): void {
   if (fiber.tag === OffscreenComponent) {
+    if (enableClientCache) {
+      pushOffscreenTransitionStorage(fiber, true);
+    }
     // A SuspenseList context is only pushed here to avoid a push/pop mismatch.
     // Reuse the current value on the stack.
     // TODO: We can avoid needing to push here by by forking popSuspenseHandler
@@ -138,8 +160,25 @@ export function pushOffscreenSuspenseHandler(fiber: Fiber): void {
     }
   } else {
     // This is a LegacyHidden component.
+    if (enableClientCache) {
+      reuseTransitionStorageContentOnStack(fiber);
+    }
     reuseSuspenseHandlerOnStack(fiber);
   }
+}
+
+export function pushVisibleOffscreenSuspenseHandler(fiber: Fiber): void {
+  if (enableClientCache) {
+    pushOffscreenTransitionStorage(fiber, false);
+  }
+  reuseSuspenseHandlerOnStack(fiber);
+}
+
+export function pushVisibleLegacyHiddenSuspenseHandler(fiber: Fiber): void {
+  if (enableClientCache) {
+    reuseTransitionStorageContentOnStack(fiber);
+  }
+  reuseSuspenseHandlerOnStack(fiber);
 }
 
 export function reuseSuspenseHandlerOnStack(fiber: Fiber) {
@@ -158,6 +197,9 @@ export function popSuspenseHandler(fiber: Fiber): void {
     shellBoundary = null;
   }
   pop(suspenseStackCursor, fiber);
+  if (enableClientCache) {
+    popTransitionStorageContent(fiber);
+  }
 }
 
 // SuspenseList context

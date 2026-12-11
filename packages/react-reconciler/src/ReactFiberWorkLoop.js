@@ -268,6 +268,7 @@ import {
 import {DefaultAsyncDispatcher} from './ReactFiberAsyncDispatcher';
 import {
   resetTransitionStorageForRender,
+  startTransitionStorageCommit,
   attachTransitionStorage,
   finishTransitionStorageCommit,
 } from './ReactFiberTransitionLocalStorage';
@@ -3771,6 +3772,11 @@ function commitRoot(
     remainingLanes &= ~GestureLane;
   }
 
+  if (enableClientCache) {
+    // The lanes' caches stay until the layout phase, which a view transition
+    // can put in a later task.
+    startTransitionStorageCommit(root, lanes);
+  }
   markRootFinished(
     root,
     lanes,

@@ -155,7 +155,8 @@ function clientCache<A: Iterable<mixed>, T>(fn: (...A) => T): (...A) => T {
       return fn.apply(null, arguments);
     }
     const own = scope.own;
-    const hasOneCache = own.length === 1;
+    const held = scope.held;
+    const hasOneCache = own.length === 1 && held.length === 0;
     if (hasOneCache) {
       // The common case: one cache, and this transition may already have the
       // answer. It's looked up without passing `arguments` along.
@@ -176,9 +177,16 @@ function clientCache<A: Iterable<mixed>, T>(fn: (...A) => T): (...A) => T {
       args.push(arguments[i]);
     }
     let answer = hasOneCache ? undefined : findAnswerIn(own, fn, args);
+    let heldHasAnswer;
     if (answer === undefined) {
-      // Another pending transition may already have the answer.
-      answer = findSeed(scope.attached, fn, args);
+      answer = findAnswerIn(held, fn, args);
+      heldHasAnswer = answer !== undefined;
+      if (answer === undefined) {
+        // Another pending transition may already have the answer.
+        answer = findSeed(scope.attached, fn, args);
+      }
+    } else {
+      heldHasAnswer = findAnswerIn(held, fn, args) !== undefined;
     }
 
     let status: 1 | 2;
@@ -210,10 +218,16 @@ function clientCache<A: Iterable<mixed>, T>(fn: (...A) => T): (...A) => T {
     }
 
     // Every cache this call is for keeps the answer, so a transition that has
-    // one keeps it everywhere.
+    // one keeps it everywhere. What's held gets it only when none of it has
+    // the answer.
     for (let i = 0; i < own.length; i++) {
       if (findAnswer(own[i], fn, args) === undefined) {
         writeAnswer(own[i], fn, args, status, value);
+      }
+    }
+    if (!heldHasAnswer) {
+      for (let i = 0; i < held.length; i++) {
+        writeAnswer(held[i], fn, args, status, value);
       }
     }
 
