@@ -286,6 +286,12 @@ type BaseFiberRootProperties = {
   onDefaultTransitionIndicator: () => void | (() => void),
   pendingIndicator: null | (() => void),
 
+  // The transition-local storage this root's work sees, by lane. An event's
+  // storage is attached to every root the event updates.
+  transitionStorage: LaneMap<$ReadOnlyArray<TransitionStorage> | null> | null,
+  // The lanes that have storage attached.
+  transitionStorageLanes: Lanes,
+
   formState: ReactFormState<any, any> | null,
 
   // enableViewTransition only
@@ -467,9 +473,26 @@ export type UnitCacheHooks = {
   ) => T,
 };
 
+// One transition-local storage: a lane's. The renderer creates and drops them.
+// Each user keys its entries by an object of its own, like a cached function.
+export type TransitionStorage = WeakMap<Object, any>;
+
+// The storage a position sees.
+export type TransitionStorageScope = {
+  // The storage of the work being done at the position.
+  +own: $ReadOnlyArray<TransitionStorage>,
+};
+
 export type AsyncDispatcher = {
   getCacheForType: <T>(resourceType: () => T) => T,
   cacheSignal: () => null | AbortSignal,
+  // The client renderer's scope for `cache()` at the current position in a
+  // render. Absent on the server.
+  getClientCacheScope?: () => TransitionStorageScope,
+  // Bracket a cached function's call in a render, so that it can't call
+  // hooks. The first returns what to pass to the second.
+  startClientCacheCall?: () => mixed,
+  finishClientCacheCall?: (prev: any) => void,
   // Installed by Flight when the host supports async context.
   units: null | UnitCacheHooks,
   addToLedger?: (ledger: Ledger<empty>, entry: mixed) => void,

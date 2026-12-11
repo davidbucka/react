@@ -58,6 +58,7 @@ import {
   enableViewTransition,
   enableGestureTransition,
   enableDefaultTransitionIndicator,
+  enableClientCache,
 } from 'shared/ReactFeatureFlags';
 import {resetOwnerStackLimit} from 'shared/ReactOwnerStackReset';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
@@ -265,6 +266,11 @@ import {
   ContextOnlyDispatcher,
 } from './ReactFiberHooks';
 import {DefaultAsyncDispatcher} from './ReactFiberAsyncDispatcher';
+import {
+  resetTransitionStorageForRender,
+  attachTransitionStorage,
+  finishTransitionStorageCommit,
+} from './ReactFiberTransitionLocalStorage';
 import {
   createCapturedValueAtFiber,
   type CapturedValue,
@@ -1759,6 +1765,9 @@ function isRenderConsistentWithExternalStores(finishedWork: Fiber): boolean {
 
 function markRootUpdated(root: FiberRoot, updatedLanes: Lanes) {
   _markRootUpdated(root, updatedLanes);
+  if (enableClientCache) {
+    attachTransitionStorage(root, updatedLanes);
+  }
 
   if (enableInfiniteRenderLoopDetection) {
     // Check for recursive updates
@@ -2240,6 +2249,9 @@ function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
   const rootWorkInProgress = createWorkInProgress(root.current, null);
   workInProgress = rootWorkInProgress;
   workInProgressRootRenderLanes = lanes;
+  if (enableClientCache) {
+    resetTransitionStorageForRender(root, lanes);
+  }
   workInProgressSuspendedReason = NotSuspended;
   workInProgressThrownValue = null;
   workInProgressRootDidSkipSuspendedSiblings = false;
@@ -4144,6 +4156,10 @@ function flushLayoutEffects(): void {
       pendingDelayedCommitReason === ABORTED_VIEW_TRANSITION_COMMIT,
       workInProgressUpdateTask,
     );
+  }
+
+  if (enableClientCache) {
+    finishTransitionStorageCommit(root);
   }
 
   pendingEffectsStatus = PENDING_AFTER_MUTATION_PHASE;

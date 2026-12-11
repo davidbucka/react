@@ -12,6 +12,9 @@ import type {Cache} from './ReactFiberCacheComponent';
 
 import {readContext} from './ReactFiberNewContext';
 import {CacheContext} from './ReactFiberCacheComponent';
+import {getTransitionStorageScopeInRender} from './ReactFiberTransitionLocalStorage';
+import {startClientCacheCall, finishClientCacheCall} from './ReactFiberHooks';
+import {enableClientCache} from 'shared/ReactFeatureFlags';
 
 import {current as currentOwner} from './ReactCurrentFiber';
 
@@ -36,6 +39,13 @@ export const DefaultAsyncDispatcher: AsyncDispatcher = {
   cacheSignal,
   units: null,
 } as any;
+
+if (enableClientCache) {
+  DefaultAsyncDispatcher.getClientCacheScope =
+    getTransitionStorageScopeInRender;
+  DefaultAsyncDispatcher.startClientCacheCall = startClientCacheCall;
+  DefaultAsyncDispatcher.finishClientCacheCall = finishClientCacheCall;
+}
 
 if (__DEV__) {
   DefaultAsyncDispatcher.getOwner = (): null | Fiber => {

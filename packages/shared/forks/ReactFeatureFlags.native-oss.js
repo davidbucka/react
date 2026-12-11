@@ -16,7 +16,7 @@ import typeof * as ExportsType from './ReactFeatureFlags.native-oss';
 // All flags
 // -----------------------------------------------------------------------------
 export const alwaysThrottleRetries: boolean = false;
-export const disableClientCache: boolean = true;
+export const enableClientCache: boolean = false;
 export const disableCommentsAsDOMContainers: boolean = true;
 export const disableInputAttributeSyncing: boolean = false;
 export const disableLegacyContext: boolean = true;

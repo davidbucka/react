@@ -767,7 +767,7 @@ export function pickArbitraryLane(lanes: Lanes): Lane {
   return getHighestPriorityLane(lanes);
 }
 
-function pickArbitraryLaneIndex(lanes: Lanes) {
+export function pickArbitraryLaneIndex(lanes: Lanes): number {
   return 31 - clz32(lanes);
 }
 

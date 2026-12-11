@@ -20,6 +20,7 @@ import {
   enableYieldingBeforePassive,
   enableGestureTransition,
   enableDefaultTransitionIndicator,
+  enableClientCache,
 } from 'shared/ReactFeatureFlags';
 import {
   NoLane,
@@ -83,6 +84,7 @@ import {peekEntangledActionLane} from './ReactFiberAsyncAction';
 
 import noop from 'shared/noop';
 import reportGlobalError from 'shared/reportGlobalError';
+import {endTransitionStorageEvent} from './ReactFiberTransitionLocalStorage';
 
 import {
   startIsomorphicDefaultIndicatorIfNeeded,
@@ -314,6 +316,12 @@ function processRootScheduleInMicrotask() {
     // Reset Event Transition Lane so that we allocate a new one next time.
     currentEventTransitionLane = NoLane;
     startDefaultTransitionIndicatorIfNeeded();
+  }
+
+  if (enableClientCache) {
+    // This runs at the end of every event that scheduled work. The next event
+    // starts new storage.
+    endTransitionStorageEvent();
   }
 }
 

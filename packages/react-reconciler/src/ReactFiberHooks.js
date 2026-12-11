@@ -1124,6 +1124,54 @@ function resetFunctionComponentUpdateQueue(
   }
 }
 
+function throwHookInCachedFunctionError() {
+  throw new Error(
+    'Hooks, including `use`, cannot be called inside a function wrapped in ' +
+      '`cache` on the client.',
+  );
+}
+
+// A cached function's answer is reused by callers that skip the function, so
+// it can't call hooks: the callers' hooks would change depending on whether
+// they hit. While it runs, every hook throws.
+const CachedFunctionDispatcher: Dispatcher = {
+  readContext: throwHookInCachedFunctionError,
+
+  use: throwHookInCachedFunctionError,
+  useCallback: throwHookInCachedFunctionError,
+  useContext: throwHookInCachedFunctionError,
+  useEffect: throwHookInCachedFunctionError,
+  useImperativeHandle: throwHookInCachedFunctionError,
+  useLayoutEffect: throwHookInCachedFunctionError,
+  useInsertionEffect: throwHookInCachedFunctionError,
+  useMemo: throwHookInCachedFunctionError,
+  useReducer: throwHookInCachedFunctionError,
+  useRef: throwHookInCachedFunctionError,
+  useState: throwHookInCachedFunctionError,
+  useDebugValue: throwHookInCachedFunctionError,
+  useDeferredValue: throwHookInCachedFunctionError,
+  useTransition: throwHookInCachedFunctionError,
+  useSyncExternalStore: throwHookInCachedFunctionError,
+  useId: throwHookInCachedFunctionError,
+  useHostTransitionStatus: throwHookInCachedFunctionError,
+  useFormState: throwHookInCachedFunctionError,
+  useActionState: throwHookInCachedFunctionError,
+  useOptimistic: throwHookInCachedFunctionError,
+  useMemoCache: throwHookInCachedFunctionError,
+  useCacheRefresh: throwHookInCachedFunctionError,
+  useEffectEvent: throwHookInCachedFunctionError,
+};
+
+export function startClientCacheCall(): Dispatcher | null {
+  const prevDispatcher = ReactSharedInternals.H;
+  ReactSharedInternals.H = CachedFunctionDispatcher;
+  return prevDispatcher;
+}
+
+export function finishClientCacheCall(prevDispatcher: Dispatcher | null): void {
+  ReactSharedInternals.H = prevDispatcher;
+}
+
 function useThenable<T>(thenable: Thenable<T>): T {
   // Track the position of the thenable within this fiber.
   const index = thenableIndexCounter;

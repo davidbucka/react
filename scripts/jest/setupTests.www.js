@@ -15,7 +15,7 @@ jest.mock('shared/ReactFeatureFlags', () => {
   // These are hardcoded to true for the next release,
   // but still run the tests against both variants until
   // we remove the flag.
-  actual.disableClientCache = __VARIANT__;
+  actual.enableClientCache = __VARIANT__;
 
   // Some value that doesn't impact existing tests
   actual.ownerStackLimit = __VARIANT__ ? 500 : 1e4;

@@ -91,7 +91,7 @@ export const enableFizzExternalRuntime: boolean = true;
 
 export const passChildrenWhenCloningPersistedNodes: boolean = false;
 
-export const disableClientCache: boolean = true;
+export const enableClientCache: boolean = false;
 
 export const enableReactTestRendererWarning: boolean = false;
 

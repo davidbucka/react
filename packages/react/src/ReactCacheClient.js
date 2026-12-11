@@ -7,20 +7,31 @@
  * @flow
  */
 
-import {disableClientCache} from 'shared/ReactFeatureFlags';
+import type {
+  TransitionStorage,
+  TransitionStorageScope,
+} from 'react-reconciler/src/ReactInternalTypes';
+
+import type {
+  CacheNode,
+  TerminatedCacheNode,
+  ErroredCacheNode,
+} from './ReactCacheNode';
+
+import {enableClientCache} from 'shared/ReactFeatureFlags';
+import ReactSharedInternals from 'shared/ReactSharedInternals';
 import {
-  cache as cacheImpl,
-  cacheSignal as cacheSignalImpl,
-} from './ReactCacheImpl';
+  UNTERMINATED,
+  TERMINATED,
+  ERRORED,
+  createCacheNode,
+  getChildCacheNode,
+  peekChildCacheNode,
+} from './ReactCacheNode';
 
 function noopCache<A: Iterable<mixed>, T>(fn: (...A) => T): (...A) => T {
-  // On the client (i.e. not a Server Components environment) `cache` has
-  // no caching behavior. We just return the function as-is.
-  //
-  // We intend to implement client caching in a future major release. In the
-  // meantime, it's only exposed as an API so that Shared Components can use
-  // per-request caching on the server without breaking on the client. But it
-  // does mean they need to be aware of the behavioral difference.
+  // With the client cache disabled, `cache` has no caching behavior on the
+  // client. We just return the function as-is.
   //
   // The rest of the behavior is the same as the server implementation — it
   // returns a new reference, extra properties like `displayName` are not
@@ -32,14 +43,168 @@ function noopCache<A: Iterable<mixed>, T>(fn: (...A) => T): (...A) => T {
   };
 }
 
-export const cache: typeof noopCache = disableClientCache
-  ? noopCache
-  : cacheImpl;
+// On the client, a cache lives as long as a transition: every caller in one
+// transition gets the same answer for the same arguments. The caches are the
+// renderer's transition-local storage, and the renderer decides which ones a
+// call uses (see ReactFiberTransitionLocalStorage). This file keys the
+// answers the way the server does, with the same nodes (see ReactCacheNode),
+// and a thrown error is cached and thrown again. A cached function can't call
+// hooks, `use` included.
 
-function noopCacheSignal(): null | AbortSignal {
-  return null;
+type Args = $ReadOnlyArray<mixed>;
+
+function isThenable(value: mixed): boolean {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    // $FlowFixMe[prop-missing]
+    typeof value.then === 'function'
+  );
 }
 
-export const cacheSignal: () => null | AbortSignal = disableClientCache
-  ? noopCacheSignal
-  : cacheSignalImpl;
+function findAnswer(
+  cache: TransitionStorage,
+  fn: Function,
+  args: Args,
+): CacheNode<mixed> | void {
+  let node: CacheNode<mixed> | void = cache.get(fn);
+  for (let i = 0; node !== undefined && i < args.length; i++) {
+    node = peekChildCacheNode(node, args[i]);
+  }
+  return node !== undefined && node.s !== UNTERMINATED ? node : undefined;
+}
+
+function writeAnswer(
+  cache: TransitionStorage,
+  fn: Function,
+  args: Args,
+  status: 1 | 2,
+  value: mixed,
+): void {
+  let node: CacheNode<mixed>;
+  const fnNode: CacheNode<mixed> | void = cache.get(fn);
+  if (fnNode === undefined) {
+    node = createCacheNode();
+    cache.set(fn, node);
+  } else {
+    node = fnNode;
+  }
+  for (let i = 0; i < args.length; i++) {
+    node = getChildCacheNode(node, args[i]);
+  }
+  if (status === TERMINATED) {
+    const terminatedNode: TerminatedCacheNode<mixed> = node as any;
+    terminatedNode.s = TERMINATED;
+    terminatedNode.v = value;
+  } else {
+    const erroredNode: ErroredCacheNode<mixed> = node as any;
+    erroredNode.s = ERRORED;
+    erroredNode.v = value;
+  }
+}
+
+function findAnswerIn(
+  caches: $ReadOnlyArray<TransitionStorage>,
+  fn: Function,
+  args: Args,
+): CacheNode<mixed> | void {
+  for (let i = 0; i < caches.length; i++) {
+    const answer = findAnswer(caches[i], fn, args);
+    if (answer !== undefined) {
+      return answer;
+    }
+  }
+  return undefined;
+}
+
+function clientCache<A: Iterable<mixed>, T>(fn: (...A) => T): (...A) => T {
+  return function () {
+    const dispatcher = ReactSharedInternals.A;
+    let scope: null | TransitionStorageScope = null;
+    if (dispatcher !== null) {
+      // Inside a render. Only a client renderer provides a scope, so on the
+      // server (e.g. Fizz) the call isn't cached.
+      const getScope = dispatcher.getClientCacheScope;
+      if (getScope !== undefined) {
+        scope = getScope();
+      }
+    }
+    if (scope === null) {
+      // $FlowFixMe[incompatible-type]: We don't want to use rest arguments since we transpile the code.
+      return fn.apply(null, arguments);
+    }
+    const own = scope.own;
+    const hasOneCache = own.length === 1;
+    if (hasOneCache) {
+      // The common case: one cache, and this transition may already have the
+      // answer. It's looked up without passing `arguments` along.
+      let node: CacheNode<mixed> | void = own[0].get(fn);
+      for (let i = 0; node !== undefined && i < arguments.length; i++) {
+        node = peekChildCacheNode(node, arguments[i]);
+      }
+      if (node !== undefined && node.s !== UNTERMINATED) {
+        if (node.s === ERRORED) {
+          throw node.v;
+        }
+        return node.v as any;
+      }
+    }
+
+    const args: Array<mixed> = [];
+    for (let i = 0; i < arguments.length; i++) {
+      args.push(arguments[i]);
+    }
+    const answer = hasOneCache ? undefined : findAnswerIn(own, fn, args);
+
+    let status: 1 | 2;
+    let value: mixed;
+    if (answer !== undefined) {
+      status = answer.s === ERRORED ? ERRORED : TERMINATED;
+      value = answer.v;
+    } else {
+      const startCall =
+        dispatcher !== null ? dispatcher.startClientCacheCall : undefined;
+      const finishCall =
+        dispatcher !== null ? dispatcher.finishClientCacheCall : undefined;
+      const prev = startCall !== undefined ? startCall() : null;
+      try {
+        // $FlowFixMe[incompatible-type]: We don't want to use rest arguments since we transpile the code.
+        value = fn.apply(null, arguments);
+        status = TERMINATED;
+      } catch (error) {
+        value = error;
+        status = ERRORED;
+      }
+      if (finishCall !== undefined) {
+        finishCall(prev);
+      }
+      if (status === ERRORED && isThenable(value)) {
+        // A thrown promise suspends the caller. It isn't an answer.
+        throw value;
+      }
+    }
+
+    // Every cache this call is for keeps the answer, so a transition that has
+    // one keeps it everywhere.
+    for (let i = 0; i < own.length; i++) {
+      if (findAnswer(own[i], fn, args) === undefined) {
+        writeAnswer(own[i], fn, args, status, value);
+      }
+    }
+
+    if (status === ERRORED) {
+      throw value;
+    }
+    return value as any;
+  };
+}
+
+export const cache: typeof noopCache = enableClientCache
+  ? clientCache
+  : noopCache;
+
+// There's no AbortSignal on the client: a client cache isn't aborted, it's
+// dropped once its transition is done.
+export function cacheSignal(): null | AbortSignal {
+  return null;
+}

@@ -34,6 +34,7 @@ import {
   enableViewTransition,
   enableGestureTransition,
   enableDefaultTransitionIndicator,
+  enableClientCache,
 } from 'shared/ReactFeatureFlags';
 import {initializeUpdateQueue} from './ReactFiberClassUpdateQueue';
 import {ConcurrentRoot} from './ReactRootTags';
@@ -95,6 +96,11 @@ function FiberRootNode(
   if (enableDefaultTransitionIndicator) {
     this.onDefaultTransitionIndicator = onDefaultTransitionIndicator;
     this.pendingIndicator = null;
+  }
+
+  if (enableClientCache) {
+    this.transitionStorage = null;
+    this.transitionStorageLanes = NoLanes;
   }
 
   if (enableSuspenseCallback) {
